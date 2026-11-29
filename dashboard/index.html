@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VitalGuard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 10px 24px; background: #0b1016; color: #e6edf3;
+         font-family: "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 26px; }
+  .sub { color: #8b98a5; font-size: 14px; }
+  nav { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+  button { flex: 1 1 150px; text-align: left; padding: 10px 12px; border-radius: 8px; cursor: pointer;
+           border: 1px solid #2b3644; background: #141c26; color: inherit; font: inherit; }
+  button b { display: block; }
+  button small { color: #8b98a5; }
+  button.active { border-color: #4aa3ff; background: #16304d; }
+  button:disabled { cursor: default; opacity: .55; }
+  button.active:disabled { opacity: 1; }
+  #banner { border-radius: 10px; padding: 8px; text-align: center; font-size: 26px;
+            font-weight: 700; background: #1b2430; }
+  #banner.ok { background: #12492a; }
+  #banner.probe { background: #a86b00; }
+  #banner.fault { background: #5b3a9e; }
+  #banner.emergency { background: #c0202b; animation: flash .8s steps(2, start) infinite; }
+  @keyframes flash { to { background: #6d0f16; } }
+  .vitals { display: grid; grid-template-columns: 1fr 190px; gap: 10px; margin-top: 10px; }
+  .panel { background: #05080c; border: 1px solid #222c38; border-radius: 10px; padding: 8px 12px; }
+  canvas { width: 100%; height: 76px; display: block; }
+  .label { font-size: 13px; color: #8b98a5; }
+  .value { font-size: 48px; font-weight: 700; line-height: 1.2; }
+  .green { color: #3ddc84; }
+  .cyan { color: #38d0f0; }
+  .bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  svg { width: 100%; height: 170px; display: block; }
+  .node rect { fill: #141c26; stroke: #3b4a5c; stroke-width: 2; }
+  .node text { fill: #e6edf3; font-size: 14px; text-anchor: middle; }
+  .node.live rect { stroke: #3ddc84; }
+  .node.down rect { stroke: #ff4d58; fill: #3a1418; }
+  .node.acting rect { stroke: #ffb020; fill: #3a2a08; }
+  .link { stroke: #3b4a5c; stroke-width: 2; fill: none; }
+  #log { height: 170px; overflow-y: auto; margin: 4px 0 0; font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; }
+  footer { margin-top: 10px; font-size: 12px; color: #8b98a5; }
+  @media (max-width: 760px) { .bottom { grid-template-columns: 1fr; } .vitals { grid-template-columns: 1fr 120px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>VitalGuard</h1>
+  <span class="sub">Sick patient, or faulty sensor? &middot; Running on QNX 8.0</span>
+</header>
+
+<nav>
+  <button data-s="probe"><b>Probe slips off</b><small>then is put back</small></button>
+  <button data-s="emergency"><b>Real emergency</b><small>oxygen falls, heart races</small></button>
+  <button data-s="unfixed"><b>Signal stays lost</b><small>nobody fixes it</small></button>
+  <button data-s="crash"><b>ECG program crashes</b><small>watchdog restarts it</small></button>
+  <button data-s="freeze"><b>ECG program freezes</b><small>monitor notices silence</small></button>
+</nav>
+
+<div id="banner" role="status">Choose a scenario</div>
+
+<div class="vitals">
+  <div class="panel"><div class="label">ECG</div><canvas id="ecgWave"></canvas></div>
+  <div class="panel"><div class="label">Heart rate (bpm)</div><div class="value green" id="hr">--</div></div>
+  <div class="panel"><div class="label">Pulse waveform</div><canvas id="plethWave"></canvas></div>
+  <div class="panel"><div class="label">SpO&#8322; (%)</div><div class="value cyan" id="spo2">--</div></div>
+</div>
+
+<div class="bottom">
+  <div class="panel">
+    <div class="label">Separate QNX processes</div>
+    <svg viewBox="0 0 420 200" aria-label="Sensor processes send messages to the monitor; the watchdog restarts them">
+      <path class="link" id="pathSpo2" d="M130 40 L290 95"/>
+      <path class="link" id="pathEcg" d="M130 110 L290 105"/>
+      <path class="link" d="M75 172 L75 132" stroke-dasharray="5 5"/>
+      <circle id="dotSpo2" r="6" fill="#38d0f0" opacity="0"/>
+      <circle id="dotEcg" r="6" fill="#3ddc84" opacity="0"/>
+      <g class="node" id="nSpo2"><rect x="20" y="20" width="110" height="42" rx="8"/><text x="75" y="46">SpO&#8322; sensor</text></g>
+      <g class="node" id="nEcg"><rect x="20" y="90" width="110" height="42" rx="8"/><text x="75" y="116">ECG sensor</text></g>
+      <g class="node" id="nMonitor"><rect x="290" y="75" width="110" height="50" rx="8"/><text x="345" y="105">Monitor</text></g>
+      <g class="node" id="nDog"><rect x="20" y="160" width="110" height="36" rx="8"/><text x="75" y="183">Watchdog</text></g>
+    </svg>
+  </div>
+  <div class="panel">
+    <div class="label">Output from the QNX machine</div>
+    <div id="log"></div>
+  </div>
+</div>
+
+<footer>Student prototype with simulated signals. Not a medical device. The moving traces are illustrations; the numbers, alarms and log come from the programs running on QNX.</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const buttons = [...document.querySelectorAll("button")];
+let source = null;
+let state;
+
+function reset() {
+  state = { hr: null, ecgDown: false, spo2Down: false, plethOk: false, verdict: null };
+  $("hr").textContent = "--";
+  $("spo2").textContent = "--";
+  $("log").textContent = "";
+  for (const id of ["nSpo2", "nEcg", "nMonitor", "nDog"]) $(id).setAttribute("class", "node");
+}
+
+function banner(kind, text) {
+  $("banner").className = kind;
+  $("banner").textContent = text;
+}
+
+function refreshBanner() {
+  const v = state.verdict || "";
+  const fault = state.ecgDown || state.spo2Down;
+  const faultName = state.ecgDown ? "ECG" : "SpO2";
+  if (v.includes("EMERGENCY")) banner("emergency", v.replace(/\*/g, "").trim());
+  else if (fault) banner("fault", "SENSOR FAULT: " + faultName);
+  else if (v.startsWith("check probe")) banner("probe", "CHECK PROBE (ECG normal)");
+  else if (v === "ok") banner("ok", "Patient readings normal");
+}
+
+function sendDot(dotId, pathId) {
+  const dot = $(dotId), path = $(pathId), length = path.getTotalLength();
+  const start = performance.now();
+  (function step(now) {
+    const t = Math.min(1, (now - start) / 450);
+    const p = path.getPointAtLength(t * length);
+    dot.setAttribute("cx", p.x);
+    dot.setAttribute("cy", p.y);
+    dot.setAttribute("opacity", t < 1 ? 1 : 0);
+    if (t < 1) requestAnimationFrame(step);
+  })(start);
+}
+
+function node(id, cls) { $(id).setAttribute("class", "node " + cls); }
+
+// Turn one line printed on QNX into changes on screen.
+function handleLine(line) {
+  const row = document.createElement("div");
+  row.textContent = line;
+  $("log").appendChild(row);
+  $("log").scrollTop = $("log").scrollHeight;
+
+  let m;
+  if ((m = line.match(/^#\d+\s+SpO2\s+(\d+)%\s+wave\s+(\w+)\s+HR\s+(\S+)\s+(.*)$/))) {
+    state.plethOk = m[2] === "ok";
+    state.hr = m[3] === "---" ? null : Number(m[3]);
+    state.verdict = m[4].trim();
+    state.spo2Down = false;
+    $("spo2").textContent = state.plethOk ? m[1] : "--";
+    $("hr").textContent = state.hr === null ? "--" : state.hr;
+    node("nSpo2", "live");
+    node("nMonitor", "live");
+    sendDot("dotSpo2", "pathSpo2");
+    if (state.hr !== null && !state.ecgDown) {
+      node("nEcg", "live");
+      sendDot("dotEcg", "pathEcg");
+    }
+  } else if ((m = line.match(/SENSOR FAULT: (\w+)/))) {
+    if (m[1] === "ECG") { state.ecgDown = true; state.hr = null; $("hr").textContent = "--"; node("nEcg", "down"); }
+    else { state.spo2Down = true; state.plethOk = false; $("spo2").textContent = "--"; node("nSpo2", "down"); }
+  } else if ((m = line.match(/^monitor: (\w+) restored/))) {
+    if (m[1] === "ECG") { state.ecgDown = false; node("nEcg", "live"); }
+    else { state.spo2Down = false; node("nSpo2", "live"); }
+    node("nDog", "live");
+  } else if (line.includes("crashed, restarting")) {
+    node("nDog", "acting");
+  } else if (line.includes("monitor: ready")) {
+    node("nMonitor", "live");
+    node("nDog", "live");
+  }
+  refreshBanner();
+}
+
+function finish(message) {
+  if (source) source.close();   // stop the browser from re-running it
+  source = null;
+  buttons.forEach(b => b.disabled = false);
+  state.hr = null;
+  state.plethOk = false;
+  if (message) banner("", message);
+  else $("banner").textContent += "  ·  run finished";
+  $("banner").style.animation = "none";
+}
+
+buttons.forEach(button => button.onclick = () => {
+  reset();
+  buttons.forEach(b => { b.disabled = true; b.classList.toggle("active", b === button); });
+  $("banner").style.animation = "";
+  banner("", "Starting on QNX…");
+  source = new EventSource("/run?scenario=" + button.dataset.s);
+  source.addEventListener("line", e => handleLine(JSON.parse(e.data)));
+  source.addEventListener("done", () => finish());
+  source.addEventListener("problem", e => finish(JSON.parse(e.data)));
+  source.onerror = () => finish("Lost contact with the dashboard server.");
+});
+
+// Scrolling traces. Their shape is illustrative; their rate follows the heart rate.
+function trace(canvasId, colour, shape, isOn) {
+  const canvas = $(canvasId), ctx = canvas.getContext("2d");
+  const points = new Array(400).fill(0);
+  let phase = 0;
+  return seconds => {
+    const bpm = state.hr || 75;
+    for (let i = 0; i < 2; i++) {
+      phase = (phase + seconds / 2 * bpm / 60) % 1;
+      points.push(isOn() ? shape(phase) : 0);
+      points.shift();
+    }
+    canvas.width = canvas.clientWidth;
+    canvas.height = canvas.clientHeight;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    points.forEach((v, i) => {
+      const x = i / (points.length - 1) * canvas.width;
+      const y = canvas.height * (0.75 - 0.65 * v);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+  };
+}
+const bump = (p, at, width, height) => height * Math.exp(-(((p - at) / width) ** 2));
+const ecgShape = p => bump(p, .18, .03, .12) + bump(p, .30, .010, -.15) + bump(p, .33, .012, 1)
+                    + bump(p, .36, .012, -.25) + bump(p, .58, .05, .25);
+const plethShape = p => bump(p, .30, .11, .85) + bump(p, .58, .10, .35);
+
+reset();
+const ecgTrace = trace("ecgWave", "#3ddc84", ecgShape, () => state.hr !== null && !state.ecgDown);
+const plethTrace = trace("plethWave", "#38d0f0", plethShape, () => state.plethOk);
+let last = performance.now();
+(function frame(now) {
+  const seconds = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  ecgTrace(seconds);
+  plethTrace(seconds);
+  requestAnimationFrame(frame);
+})(last);
+</script>
+</body>
+</html>
