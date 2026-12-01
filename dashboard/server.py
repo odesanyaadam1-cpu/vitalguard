@@ -35,11 +35,13 @@ target = ""
 
 
 def find_vm():
-    env_script = HOME / "qnx800_2" / "qnxsdp-env.bat"
+    env_script = PROJECT / "qnxenv.bat"
     result = subprocess.run(
-        f'call "{env_script}" >nul 2>&1 & mkqnximage --getip',
+        f'call "{env_script}" && mkqnximage --getip',
         shell=True, cwd=HOME / "qnxvm", capture_output=True, text=True,
     )
+    if result.returncode != 0 and result.stderr.strip():
+        sys.exit(result.stderr.strip())
     lines = result.stdout.strip().splitlines()
     ip = lines[-1].strip() if lines else ""
     if result.returncode != 0 or ip.count(".") != 3:

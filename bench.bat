@@ -3,8 +3,7 @@ rem Timing test: how quickly is a low reading judged while the VM is busy?
 rem Runs once with every program at ordinary priority, then with priorities.
 setlocal
 call "%~dp0build.bat" || exit /b 1
-call "%USERPROFILE%\qnx800_2\qnxsdp-env.bat" >nul 2>&1
-@echo off
+call "%~dp0qnxenv.bat" || exit /b 1
 
 set IP=
 cd /d "%USERPROFILE%\qnxvm"

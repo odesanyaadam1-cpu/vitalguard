@@ -58,21 +58,21 @@ These are measurements from a virtual machine, not guaranteed response times.
 | Toolchain | `qcc` from SDP 8.0 (GCC 12.2.0), variant `gcc_ntox86_64` |
 | Host | Windows 11 |
 
-To create the virtual machine, open a command prompt in an empty folder and run:
+Create the SSH key first with `ssh-keygen -t ed25519 -f %USERPROFILE%\.ssh\qnxvm_ed25519`, leaving the passphrase empty.
+
+To create the virtual machine, open a command prompt, make the folder `%USERPROFILE%\qnxvm`, change into it and run the following. Use `qnx800` or whichever folder your SDP is installed in, and replace `YOU` with your Windows user name.
 
 ```
-%USERPROFILE%\qnx800_2\qnxsdp-env.bat
+%USERPROFILE%\qnx800\qnxsdp-env.bat
 mkqnximage --type=vmware --arch=x86_64 --ssh-ident=C:/Users/YOU/.ssh/qnxvm_ed25519.pub --build
 mkqnximage --run
 ```
 
-Create the SSH key first with `ssh-keygen -t ed25519 -f %USERPROFILE%\.ssh\qnxvm_ed25519`, leaving the passphrase empty.
-
 `build.bat` compiles the four programs and the `load` test tool into `build\`. `run.bat` builds them, copies them to the virtual machine and runs a scenario.
 
-The scripts assume these locations, so edit them if yours differ:
+The scripts assume these locations:
 
-- SDP in `%USERPROFILE%\qnx800_2`
+- SDP in `%USERPROFILE%\qnx800` or `%USERPROFILE%\qnx800_2`. If yours is elsewhere, set `VG_QNX_SDP` to its folder first, for example `set VG_QNX_SDP=D:\qnx800`.
 - Virtual machine directory in `%USERPROFILE%\qnxvm`
 - SSH key for the virtual machine at `%USERPROFILE%\.ssh\qnxvm_ed25519`
 
@@ -81,6 +81,10 @@ Then run:
 ```
 run.bat probe
 ```
+
+That works in Command Prompt. In PowerShell, which is the usual terminal in VS Code, type `.\run.bat probe` instead. The same goes for the other scripts, for example `.\dashboard.bat`.
+
+Close the dashboard before using `run.bat` or `bench.bat`, since they all use the same programs on the virtual machine.
 
 | Scenario | What is simulated |
 |---|---|
