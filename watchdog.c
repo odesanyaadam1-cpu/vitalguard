@@ -5,6 +5,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "common.h"
+
 #define SENSORS      2
 #define MAX_RESTARTS 3
 
@@ -36,6 +38,7 @@ int main(int argc, char *argv[])
     int running = 0;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
+    set_priority(PRIO_WATCHDOG);
     for (int i = 0; i < SENSORS; i++) {
         running += start(&child[i], scenario);
     }

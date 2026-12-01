@@ -14,6 +14,8 @@ int main(int argc, char *argv[])
 {
     const char *scenario = (argc > 1) ? argv[1] : "probe";
 
+    set_priority(PRIO_SENSOR);
+
     int coid = name_open(MONITOR_NAME, 0);
     if (coid == -1) {
         perror("name_open (is the monitor running?)");

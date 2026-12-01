@@ -19,6 +19,8 @@
   button.active { border-color: #4aa3ff; background: #16304d; }
   button:disabled { cursor: default; opacity: .55; }
   button.active:disabled { opacity: 1; }
+  #sound { flex: none; padding: 6px 12px; }
+  #sound.off { color: #8b98a5; }
   #banner { border-radius: 10px; padding: 8px; text-align: center; font-size: 26px;
             font-weight: 700; background: #1b2430; }
   #banner.ok { background: #12492a; }
@@ -49,7 +51,8 @@
 <body>
 <header>
   <h1>VitalGuard</h1>
-  <span class="sub">Sick patient, or faulty sensor? &middot; Running on QNX 8.0</span>
+  <span class="sub">Sick patient, or faulty sensor? &middot; Running on QNX 8.0
+    <button id="sound" aria-pressed="true">&#128266; Sound on</button></span>
 </header>
 
 <nav>
@@ -94,12 +97,70 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const buttons = [...document.querySelectorAll("button")];
+const buttons = [...document.querySelectorAll("nav button")];
 let source = null;
 let state;
 
+// Sounds, made in the browser. Patterns follow the bedside-monitor idea of
+// alarm priorities: urgent = fast high bursts, caution = slower lower beeps.
+const audio = { ctx: null, on: true, level: "none", timer: null };
+const PATTERNS = {
+  high:   { every: 2500, length: 0.14, volume: 0.25, notes: [[0, 880], [0.2, 880], [0.4, 880], [0.9, 880], [1.1, 880]] },
+  medium: { every: 5000, length: 0.22, volume: 0.18, notes: [[0, 587], [0.3, 523], [0.6, 494]] },
+};
+
+function tone(freq, start, length, volume) {
+  const ctx = audio.ctx, osc = ctx.createOscillator(), gain = ctx.createGain();
+  osc.type = "triangle";
+  osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0, start);
+  gain.gain.linearRampToValueAtTime(volume, start + 0.015);
+  gain.gain.setValueAtTime(volume, start + length - 0.02);
+  gain.gain.linearRampToValueAtTime(0, start + length);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + length);
+}
+
+function playPattern() {
+  const p = PATTERNS[audio.level];
+  if (!p || !audio.on || !audio.ctx) return;
+  const now = audio.ctx.currentTime;
+  for (const [at, freq] of p.notes) tone(freq, now + at, p.length, p.volume);
+}
+
+function setAlarm(level) {
+  if (level === audio.level) return;
+  clearInterval(audio.timer);
+  audio.level = level;
+  if (PATTERNS[level]) {
+    playPattern();
+    audio.timer = setInterval(playPattern, PATTERNS[level].every);
+  }
+}
+
+// One short blip per heartbeat. Its pitch falls as SpO2 falls.
+function heartbeatBlip() {
+  if (!audio.on || !audio.ctx || !source || audio.level === "high") return;
+  const freq = state.plethOk && state.spo2 ? Math.max(300, 880 - (100 - state.spo2) * 30) : 660;
+  tone(freq, audio.ctx.currentTime, 0.06, 0.08);
+}
+
+function startAudio() {   // browsers only allow sound after a click
+  audio.ctx = audio.ctx || new AudioContext();
+  audio.ctx.resume();
+}
+
+$("sound").onclick = () => {
+  audio.on = !audio.on;
+  $("sound").classList.toggle("off", !audio.on);
+  $("sound").setAttribute("aria-pressed", audio.on);
+  $("sound").innerHTML = audio.on ? "&#128266; Sound on" : "&#128264; Sound off";
+  if (audio.on) { startAudio(); playPattern(); }
+};
+
 function reset() {
-  state = { hr: null, ecgDown: false, spo2Down: false, plethOk: false, verdict: null };
+  state = { hr: null, spo2: null, ecgDown: false, spo2Down: false, plethOk: false, verdict: null };
   $("hr").textContent = "--";
   $("spo2").textContent = "--";
   $("log").textContent = "";
@@ -115,10 +176,10 @@ function refreshBanner() {
   const v = state.verdict || "";
   const fault = state.ecgDown || state.spo2Down;
   const faultName = state.ecgDown ? "ECG" : "SpO2";
-  if (v.includes("EMERGENCY")) banner("emergency", v.replace(/\*/g, "").trim());
-  else if (fault) banner("fault", "SENSOR FAULT: " + faultName);
-  else if (v.startsWith("check probe")) banner("probe", "CHECK PROBE (ECG normal)");
-  else if (v === "ok") banner("ok", "Patient readings normal");
+  if (v.includes("EMERGENCY")) { banner("emergency", v.replace(/\*/g, "").trim()); setAlarm("high"); }
+  else if (fault) { banner("fault", "SENSOR FAULT: " + faultName); setAlarm("medium"); }
+  else if (v.startsWith("check probe")) { banner("probe", "CHECK PROBE (ECG normal)"); setAlarm("medium"); }
+  else if (v === "ok") { banner("ok", "Patient readings normal"); setAlarm("none"); }
 }
 
 function sendDot(dotId, pathId) {
@@ -149,6 +210,7 @@ function handleLine(line) {
     state.hr = m[3] === "---" ? null : Number(m[3]);
     state.verdict = m[4].trim();
     state.spo2Down = false;
+    state.spo2 = Number(m[1]);
     $("spo2").textContent = state.plethOk ? m[1] : "--";
     $("hr").textContent = state.hr === null ? "--" : state.hr;
     node("nSpo2", "live");
@@ -177,6 +239,7 @@ function handleLine(line) {
 function finish(message) {
   if (source) source.close();   // stop the browser from re-running it
   source = null;
+  setAlarm("none");
   buttons.forEach(b => b.disabled = false);
   state.hr = null;
   state.plethOk = false;
@@ -186,6 +249,7 @@ function finish(message) {
 }
 
 buttons.forEach(button => button.onclick = () => {
+  startAudio();
   reset();
   buttons.forEach(b => { b.disabled = true; b.classList.toggle("active", b === button); });
   $("banner").style.animation = "";
@@ -198,14 +262,16 @@ buttons.forEach(button => button.onclick = () => {
 });
 
 // Scrolling traces. Their shape is illustrative; their rate follows the heart rate.
-function trace(canvasId, colour, shape, isOn) {
+function trace(canvasId, colour, shape, isOn, onBeat) {
   const canvas = $(canvasId), ctx = canvas.getContext("2d");
   const points = new Array(400).fill(0);
   let phase = 0;
   return seconds => {
     const bpm = state.hr || 75;
     for (let i = 0; i < 2; i++) {
+      const before = phase;
       phase = (phase + seconds / 2 * bpm / 60) % 1;
+      if (onBeat && isOn() && before < 0.33 && phase >= 0.33) onBeat();   // at the R peak
       points.push(isOn() ? shape(phase) : 0);
       points.shift();
     }
@@ -228,7 +294,7 @@ const ecgShape = p => bump(p, .18, .03, .12) + bump(p, .30, .010, -.15) + bump(p
 const plethShape = p => bump(p, .30, .11, .85) + bump(p, .58, .10, .35);
 
 reset();
-const ecgTrace = trace("ecgWave", "#3ddc84", ecgShape, () => state.hr !== null && !state.ecgDown);
+const ecgTrace = trace("ecgWave", "#3ddc84", ecgShape, () => state.hr !== null && !state.ecgDown, heartbeatBlip);
 const plethTrace = trace("plethWave", "#38d0f0", plethShape, () => state.plethOk);
 let last = performance.now();
 (function frame(now) {

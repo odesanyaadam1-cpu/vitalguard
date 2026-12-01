@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/dispatch.h>
 #include <sys/neutrino.h>
 #include <time.h>
@@ -27,6 +28,10 @@ typedef union {
 } incoming_t;
 
 /* What the monitor remembers between messages. */
+/* "monitor quiet" prints only a timing summary, for the timing test. */
+static int      quiet;
+static uint64_t timed, total_ns, worst_ns;
+
 static int heart_rate;
 static int flat_count;  /* flat SpO2 readings in a row */
 
@@ -93,6 +98,15 @@ static void judge_spo2(const spo2_msg_t *m)
         }
     }
 
+    /* The decision is made: how long after the reading was due? */
+    uint64_t taken = now_ns() - m->due_ns;
+    timed++;
+    total_ns += taken;
+    if (taken > worst_ns) worst_ns = taken;
+    if (quiet) {
+        return;
+    }
+
     /* Never show an old heart rate as if it were current. */
     char hr_text[8] = "---";
     if (ecg_fresh) {
@@ -104,8 +118,11 @@ static void judge_spo2(const spo2_msg_t *m)
            m->pleth_ok ? "ok" : "FLAT", hr_text, verdict);
 }
 
-int main(void)
+int main(int argc, char *argv[])
 {
+    quiet = argc > 1 && strcmp(argv[1], "quiet") == 0;
+    set_priority(PRIO_MONITOR);
+
     name_attach_t *attach = name_attach(NULL, MONITOR_NAME, 0);
     if (attach == NULL) {
         perror("name_attach");
@@ -173,6 +190,12 @@ int main(void)
         case MSG_DONE:  /* a planned stop is not a fault */
             MsgReply(rcvid, EOK, NULL, 0);
             if (spo2.scoid == info.scoid) spo2.active = 0;
+            if (quiet && spo2.scoid == info.scoid && timed > 0) {
+                printf("decisions %llu, average %.3f ms, worst %.3f ms\n",
+                       (unsigned long long)timed,
+                       (double)total_ns / (double)timed / 1e6,
+                       (double)worst_ns / 1e6);
+            }
             if (ecg.scoid == info.scoid) ecg.active = 0;
             break;
         default:

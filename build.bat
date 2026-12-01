@@ -9,4 +9,5 @@ qcc -Vgcc_ntox86_64 -Wall -Wextra -g -o build\monitor monitor.c || exit /b 1
 qcc -Vgcc_ntox86_64 -Wall -Wextra -g -o build\sensor sensor.c || exit /b 1
 qcc -Vgcc_ntox86_64 -Wall -Wextra -g -o build\ecg ecg.c || exit /b 1
 qcc -Vgcc_ntox86_64 -Wall -Wextra -g -o build\watchdog watchdog.c || exit /b 1
+qcc -Vgcc_ntox86_64 -Wall -Wextra -g -o build\load load.c || exit /b 1
 echo BUILD OK
